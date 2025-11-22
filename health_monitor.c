@@ -19,6 +19,8 @@ t_philo *setup_health_monitor(t_philo *philosopher)
 	monitor->num_forks = philosopher->num_philosophers;
 	monitor->num_philosophers = philosopher->num_philosophers;
 	monitor->fork_mutex = NULL;
+	monitor->dead = philosopher->dead;
+    monitor->dead_lock = philosopher->dead_lock;
 	monitor->protection_mutex = malloc(sizeof(pthread_mutex_t));
 	pthread_mutex_init(monitor->protection_mutex, NULL);
 	return (monitor);
@@ -52,7 +54,7 @@ bool check_meals_eaten(t_philo *monitor)
 		pthread_mutex_unlock(monitor->protection_mutex);
 		i++;
 	}
-	pthread_mutex_lock(monitor->protection_mutex);
+	// pthread_mutex_lock(monitor->protection_mutex);
 	return (false);
 }
 
@@ -74,11 +76,21 @@ void *check_philosopher_health(void *philosopher)
 		{
 			pthread_mutex_lock(monitor->protection_mutex);
 			rest_in_peace(i + 1, ft_get_time() - monitor->start_time);
+			pthread_mutex_unlock(monitor->protection_mutex);
+			pthread_mutex_lock(monitor->dead_lock);
+			*monitor->dead = 1;
+			pthread_mutex_unlock(monitor->dead_lock);
 			return (NULL);
 		}
 		if (i + 1 == monitor->num_philosophers)
+		{
 			i = -1;
+			usleep(500);
+		}
 		i++;
 	}
+	pthread_mutex_lock(monitor->dead_lock);
+    *monitor->dead = 1;
+    pthread_mutex_unlock(monitor->dead_lock);
 	return (NULL);
 }

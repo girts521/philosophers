@@ -34,6 +34,8 @@ typedef struct s_philo
 	pthread_mutex_t	*fork_mutex;
 	pthread_mutex_t	*protection_mutex;
 	long long		start_time;
+	int				*dead;
+    pthread_mutex_t *dead_lock;
 }	t_philo;
 
 void			get_fork(t_philo *philosopher);

@@ -4,6 +4,7 @@ int main(int argc, char **argv)
 {
 	t_philo *philosophers;
 	t_philo	*health_monitor;
+	int i; 
 
 	philosophers = initialize_simulation(argc, argv);
 	if (!philosophers)
@@ -22,5 +23,11 @@ int main(int argc, char **argv)
 	pthread_create(&health_monitor->philo_thread, NULL,
 			check_philosopher_health, health_monitor);
 	pthread_join(health_monitor->philo_thread, NULL);
+	i = 0;
+	while (i < philosophers->num_philosophers)
+	{
+		pthread_join(philosophers[i].philo_thread, NULL);
+		i++;
+	}
 	return (clean_garbage(philosophers, health_monitor), 0);
 }

@@ -1,7 +1,4 @@
 #include "philosopher.h"
-#include <bits/pthreadtypes.h>
-#include <memory_resource>
-#include <pthread.h>
 
 t_philo *initialize_simulation(int argc, char **argv)
 {
@@ -11,7 +8,7 @@ t_philo *initialize_simulation(int argc, char **argv)
 	philo_info = (t_philo *)malloc(sizeof(t_philo));
 	if (!philo_info)
 		return (NULL);
-	if (!parse_arguments(argc, argv, philo_info));
+	if (!parse_arguments(argc, argv, philo_info))
 	{
 		free(philo_info);
 		return (NULL);
@@ -47,7 +44,7 @@ pthread_mutex_t *initialize_forks(int num_philosophers)
 	pthread_mutex_t *forks;
 
 	i = 0;
-	forks = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t *) * num_philosophers);
+	forks = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t) * num_philosophers);
 	if (!forks)
 		return (NULL);
 	while (i < num_philosophers)
@@ -79,7 +76,14 @@ void initialize_philos_data(t_philo *philosophers_initialized, t_philo *philo, p
 {
 	int i;
 	int *meals;
+	int *dead_flag;
+    pthread_mutex_t *dead_lock;
 
+    dead_flag = malloc(sizeof(int));
+    *dead_flag = 0;
+
+    dead_lock = malloc(sizeof(pthread_mutex_t));
+    pthread_mutex_init(dead_lock, NULL);
 	meals = (int *)malloc(sizeof(int ) * philo->num_philosophers);
 	if (!meals)
 		return ;
@@ -97,6 +101,8 @@ void initialize_philos_data(t_philo *philosophers_initialized, t_philo *philo, p
 		philosophers_initialized[i].num_forks = philo->num_philosophers;
 		philosophers_initialized[i].num_philosophers = philo->num_philosophers;
 		philosophers_initialized[i].fork_mutex = num_forks;
+		philosophers_initialized[i].dead = dead_flag;
+        philosophers_initialized[i].dead_lock = dead_lock;
 		i++;
 	}
 	free(philo);

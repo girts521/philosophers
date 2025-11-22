@@ -4,10 +4,13 @@
 void get_fork(t_philo *philosopher)
 {
 	pthread_mutex_lock(&philosopher->fork_mutex[philosopher->id - 1]);
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "has taken a fork");
+	pthread_mutex_unlock(philosopher->protection_mutex);
 	if (philosopher->id == 1)
 		pthread_mutex_lock(&philosopher->fork_mutex[philosopher->num_philosophers - 1]);
 	else 
-		pthread_mutex_lock(&philosopher->fork_mutex[philosopher->num_philosophers - 2]);
+		pthread_mutex_lock(&philosopher->fork_mutex[philosopher->id - 2]);
 	pthread_mutex_lock(philosopher->protection_mutex);
 	print_status(philosopher, "has taken a fork");
 	pthread_mutex_unlock(philosopher->protection_mutex);
