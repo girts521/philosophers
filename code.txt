@@ -1,0 +1,962 @@
+
+================================================
+FILE: health_monitor.c
+================================================
+#include "philosopher.h"
+#include <pthread.h>
+#include <stdlib.h>
+
+t_philo *setup_health_monitor(t_philo *philosopher)
+{
+	t_philo *monitor;
+
+	monitor = (t_philo *)malloc(sizeof(t_philo));
+	if (!monitor)
+		return (NULL);
+	monitor->id = 0;
+	monitor->meals_eaten = philosopher->meals_eaten;
+	monitor->time_to_die = philosopher->time_to_die;
+	monitor->time_to_eat = philosopher->time_to_eat;
+	monitor->time_to_sleep = philosopher->time_to_sleep;
+	monitor->num_must_eat = philosopher->num_must_eat;
+	monitor->last_meal_time = philosopher->last_meal_time;
+	monitor->num_forks = philosopher->num_philosophers;
+	monitor->num_philosophers = philosopher->num_philosophers;
+	monitor->fork_mutex = NULL;
+	monitor->dead = philosopher->dead;
+    monitor->dead_lock = philosopher->dead_lock;
+	monitor->protection_mutex = malloc(sizeof(pthread_mutex_t));
+	pthread_mutex_init(monitor->protection_mutex, NULL);
+	return (monitor);
+}
+
+void link_philosophers_to_monitor(t_philo *philosophers, t_philo *monitor)
+{
+	int i;
+
+	i = 0;
+	while (i < monitor->num_philosophers)
+	{
+		philosophers[i].protection_mutex = monitor->protection_mutex;
+		i++;
+	}
+	monitor->start_time = ft_get_time();
+}
+
+bool check_meals_eaten(t_philo *monitor)
+{
+	int i;
+
+	i = 0;
+	if (monitor->num_must_eat == -1)
+		return (true);
+	while (i < monitor->num_philosophers)
+	{
+		pthread_mutex_lock(monitor->protection_mutex);
+		if (monitor->meals_eaten[i] < monitor->num_must_eat)
+			return (pthread_mutex_unlock(monitor->protection_mutex), true);
+		pthread_mutex_unlock(monitor->protection_mutex);
+		i++;
+	}
+	// pthread_mutex_lock(monitor->protection_mutex);
+	return (false);
+}
+
+void *check_philosopher_health(void *philosopher)
+{
+	t_philo	*monitor;
+	int		i;
+	long long	time;
+	
+	monitor = (t_philo *)philosopher;
+	i = 0;
+	ft_sleep(10);
+	while (i < monitor->num_philosophers && check_meals_eaten(monitor))
+	{
+		pthread_mutex_lock(monitor->protection_mutex);
+		time = ft_get_time() - monitor->last_meal_time[i];
+		pthread_mutex_unlock(monitor->protection_mutex);
+		if (time >= monitor->time_to_die)
+		{
+			pthread_mutex_lock(monitor->protection_mutex);
+			rest_in_peace(i + 1, ft_get_time() - monitor->start_time);
+			pthread_mutex_unlock(monitor->protection_mutex);
+			pthread_mutex_lock(monitor->dead_lock);
+			*monitor->dead = 1;
+			pthread_mutex_unlock(monitor->dead_lock);
+			return (NULL);
+		}
+		if (i + 1 == monitor->num_philosophers)
+		{
+			i = -1;
+			usleep(500);
+		}
+		i++;
+	}
+	pthread_mutex_lock(monitor->dead_lock);
+    *monitor->dead = 1;
+    pthread_mutex_unlock(monitor->dead_lock);
+	return (NULL);
+}
+
+
+
+================================================
+FILE: init_simulation.c
+================================================
+#include "philosopher.h"
+
+t_philo *initialize_simulation(int argc, char **argv)
+{
+	t_philo *philo_info;
+	t_philo *philosophers_initialized;
+
+	philo_info = (t_philo *)malloc(sizeof(t_philo));
+	if (!philo_info)
+		return (NULL);
+	if (!parse_arguments(argc, argv, philo_info))
+	{
+		free(philo_info);
+		return (NULL);
+	}
+	philosophers_initialized = initialize_philosophers(philo_info);
+	if (!philosophers_initialized)
+	{
+		free(philo_info);
+		return (NULL);
+	}
+	return (philosophers_initialized);
+}
+
+t_philo *initialize_philosophers(t_philo *philo_info)
+{
+	t_philo			*philos_initialized;
+	pthread_mutex_t	*forks;
+	long long		*last_meal_time;
+
+	philos_initialized = (t_philo *)malloc(sizeof(t_philo)
+			* philo_info->num_philosophers);
+	if (!philos_initialized)
+		return (NULL);
+	forks = initialize_forks(philo_info->num_philosophers);
+	last_meal_time = initialize_last_meal_time(philo_info->num_philosophers);
+	initialize_philos_data(philos_initialized, philo_info, forks, last_meal_time);
+	return (philos_initialized);
+}
+
+pthread_mutex_t *initialize_forks(int num_philosophers)
+{
+	int 			i;
+	pthread_mutex_t *forks;
+
+	i = 0;
+	forks = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t) * num_philosophers);
+	if (!forks)
+		return (NULL);
+	while (i < num_philosophers)
+	{
+		pthread_mutex_init(&forks[i], NULL);
+		i++;
+	}
+	return (forks);
+}
+
+long long *initialize_last_meal_time(int num_philosophers)
+{
+	int			i;
+	long long	*last_meal_time;
+
+	i = 0;
+	last_meal_time = (long long *)malloc(sizeof(long long ) * num_philosophers);
+	if (!last_meal_time)
+		return NULL;
+	while (i < num_philosophers)
+	{
+		last_meal_time[i] = ft_get_time();
+		i++;
+	}
+	return (last_meal_time);
+}
+
+void initialize_philos_data(t_philo *philosophers_initialized, t_philo *philo, pthread_mutex_t *num_forks, long long *last_meal_time)
+{
+	int i;
+	int *meals;
+	int *dead_flag;
+    pthread_mutex_t *dead_lock;
+
+    dead_flag = malloc(sizeof(int));
+    *dead_flag = 0;
+
+    dead_lock = malloc(sizeof(pthread_mutex_t));
+    pthread_mutex_init(dead_lock, NULL);
+	meals = (int *)malloc(sizeof(int ) * philo->num_philosophers);
+	if (!meals)
+		return ;
+	memset(meals, 0, sizeof(int) * philo->num_philosophers);
+	i = 0;
+	while (i < philo->num_philosophers)
+	{
+		philosophers_initialized[i].id = i + 1;
+		philosophers_initialized[i].meals_eaten = meals;
+		philosophers_initialized[i].time_to_die = philo->time_to_die;
+		philosophers_initialized[i].time_to_eat = philo->time_to_eat;
+		philosophers_initialized[i].time_to_sleep = philo->time_to_sleep;
+		philosophers_initialized[i].num_must_eat = philo->num_must_eat;
+		philosophers_initialized[i].last_meal_time = last_meal_time;
+		philosophers_initialized[i].num_forks = philo->num_philosophers;
+		philosophers_initialized[i].num_philosophers = philo->num_philosophers;
+		philosophers_initialized[i].fork_mutex = num_forks;
+		philosophers_initialized[i].dead = dead_flag;
+        philosophers_initialized[i].dead_lock = dead_lock;
+		i++;
+	}
+	free(philo);
+}
+
+
+
+
+================================================
+FILE: libft.c
+================================================
+#include "philosopher.h"
+
+size_t	ft_strlen(char *str)
+{
+	size_t	i;
+
+	i = 0;
+	while (str[i])
+		i++;
+	return (i);
+}
+
+void	ft_putstr_fd(char *s, int fd)
+{
+	while (*s != '\0')
+	{
+		write(fd, s, 1);
+		s++;
+	}
+}
+
+int	skip_space(int *i, const char *str)
+{
+	int	sign;
+
+	sign = 1;
+	while ((str[*i] >= 9 && str[*i] <= 13) || str[*i] == 32)
+		(*i)++;
+	if (str[*i] == '-' || str[*i] == '+')
+	{
+		if (str[*i] == '-')
+			sign *= -1;
+		(*i)++;
+	}
+	return (sign);
+}
+
+int	ft_atoi(const char *str)
+{
+	int			sign;
+	int			i;
+	long long	res;
+	long long	prev;
+	long long	tmp;
+
+	i = 0;
+	res = 0;
+	sign = skip_space(&i, str);
+	while (str[i] >= '0' && str[i] <= '9')
+	{
+		prev = res;
+		res = res * 10 + str[i] - '0';
+		tmp = res / 10;
+		if (tmp != prev)
+		{
+			if (sign == 1)
+				return (-1);
+			else
+				return (0);
+		}
+		i++;
+	}
+	return (sign * res);
+}
+
+void	ft_putnbr_fd(int n, int fd)
+{
+	char	c;
+
+	if (n < 0)
+	{
+		write(fd, "-", 1);
+		n = -n;
+	}
+	if (n >= 0 && n <= 9)
+	{
+		c = n + '0';
+		write(fd, &c, 1);
+	}
+	else
+	{
+		ft_putnbr_fd(n / 10, fd);
+		ft_putnbr_fd(n % 10, fd);
+	}
+}
+
+
+
+================================================
+FILE: main.c
+================================================
+#include "philosopher.h"
+
+int main(int argc, char **argv)
+{
+	t_philo *philosophers;
+	t_philo	*health_monitor;
+	int i; 
+
+	philosophers = initialize_simulation(argc, argv);
+	if (!philosophers)
+	{
+		printf(RED"Failed to initialize_simulation. \n"RESET);
+		return (1);
+	}
+	health_monitor = setup_health_monitor(philosophers);
+	if (!health_monitor)
+	{
+		printf(RED"Failed to setup monitor! \n"RESET);
+		return (1);
+	}
+	link_philosophers_to_monitor(philosophers, health_monitor);
+	start_philosopher_threads(philosophers);
+	pthread_create(&health_monitor->philo_thread, NULL,
+			check_philosopher_health, health_monitor);
+	pthread_join(health_monitor->philo_thread, NULL);
+	i = 0;
+	while (i < philosophers->num_philosophers)
+	{
+		pthread_join(philosophers[i].philo_thread, NULL);
+		i++;
+	}
+	return (clean_garbage(philosophers, health_monitor), 0);
+}
+
+
+
+================================================
+FILE: Makefile
+================================================
+NAME = philo
+CC = cc
+CFLAGS = -Wall -Wextra -Werror -pthread 
+
+SRCS = main.c health_monitor.c init_simulation.c libft.c parse_args.c philo_actions.c philo_states.c philo_threads.c print_status.c utils.c validate_args.c
+
+OBJS := $(SRCS:.c=.o)
+
+all: $(NAME)
+
+$(NAME): $(OBJS) 
+	$(CC) $(CFLAGS) $(OBJS) -o $@
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -rf $(OBJS)
+
+fclean: clean
+	rm -f $(NAME)
+	rm -rf $(OBJS)
+
+re: fclean all
+
+.PHONY: all clean fclean re
+
+
+
+================================================
+FILE: parse_args.c
+================================================
+#include "philosopher.h"
+
+bool parse_arguments(int argc, char **argv, t_philo *philo_info)
+{
+	if (argc < 5 || argc > 6)
+	{
+		printf(RED"Error: Invalid number of arguments!\n"RESET);
+		return (false);
+	}
+	if (!validate_num_philosophers(argv[1]) 
+			|| !validate_time_argument(argv[2])
+			|| !validate_time_argument(argv[3])
+			|| !validate_time_argument(argv[4])
+			|| (argc == 6 && !validate_num_must_eat(argv[5])))
+			return (false);
+	philo_info->num_philosophers = ft_atoi(argv[1]);
+	philo_info->time_to_die = ft_atoi(argv[2]);
+	philo_info->time_to_eat = ft_atoi(argv[3]);
+	philo_info->time_to_sleep = ft_atoi(argv[4]);
+	if (argc == 6)
+		philo_info->num_must_eat = ft_atoi(argv[5]);
+	else
+	 	philo_info->num_must_eat = -1;
+	return (true);
+	
+}
+
+
+
+================================================
+FILE: philo_actions.c
+================================================
+#include "philosopher.h"
+#include <pthread.h>
+
+void get_fork(t_philo *philosopher)
+{
+	pthread_mutex_lock(&philosopher->fork_mutex[philosopher->id - 1]);
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "has taken a fork");
+	pthread_mutex_unlock(philosopher->protection_mutex);
+	if (philosopher->id == 1)
+		pthread_mutex_lock(&philosopher->fork_mutex[philosopher->num_philosophers - 1]);
+	else 
+		pthread_mutex_lock(&philosopher->fork_mutex[philosopher->id - 2]);
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "has taken a fork");
+	pthread_mutex_unlock(philosopher->protection_mutex);
+}
+
+void	start_eating(t_philo *philosopher)
+{
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "is eating");
+	philosopher->last_meal_time[philosopher->id -1] = ft_get_time();
+	philosopher->meals_eaten[philosopher->id -1]++;
+	pthread_mutex_unlock(philosopher->protection_mutex);
+	ft_sleep(philosopher->time_to_eat);
+}
+
+void	release_forks(t_philo *philosopher)
+{
+	pthread_mutex_unlock(&philosopher->fork_mutex[philosopher->id -1]);
+	if (philosopher->id == 1)
+		pthread_mutex_unlock(&philosopher->fork_mutex[philosopher->num_philosophers - 1]);
+	else
+		pthread_mutex_unlock(&philosopher->fork_mutex[philosopher->id - 2]);
+}
+
+
+
+================================================
+FILE: philo_states.c
+================================================
+#include "philosopher.h"
+#include <pthread.h>
+
+void	start_sleeping(t_philo *philosopher)
+{
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "is sleeping");
+	pthread_mutex_unlock(philosopher->protection_mutex);
+	ft_sleep(philosopher->time_to_sleep);
+}
+
+void	start_thinking(t_philo *philosopher)
+{
+	pthread_mutex_lock(philosopher->protection_mutex);
+	print_status(philosopher, "is thinking");
+	pthread_mutex_unlock(philosopher->protection_mutex);
+}
+
+
+
+================================================
+FILE: philo_threads.c
+================================================
+#include "philosopher.h"
+#include <pthread.h>
+
+void *philo_lifecycle(void *philo)
+{
+	t_philo *philosopher;
+
+	philosopher = (t_philo *)philo;
+	if (philosopher->num_philosophers == 1)
+    {
+        pthread_mutex_lock(&philosopher->fork_mutex[0]);
+        print_status(philosopher, "has taken a fork");
+        ft_sleep(philosopher->time_to_die);
+        pthread_mutex_unlock(&philosopher->fork_mutex[0]);
+        return (NULL);
+    }
+	if (philosopher->id % 2 == 0)
+		ft_sleep(10);
+	while (1)
+	{
+		pthread_mutex_lock(philosopher->dead_lock);
+		if (*philosopher->dead == 1)
+		{
+			pthread_mutex_unlock(philosopher->dead_lock);
+			break;
+		}
+		pthread_mutex_unlock(philosopher->dead_lock);
+		get_fork(philosopher);
+		start_eating(philosopher);
+		release_forks(philosopher);
+		start_sleeping(philosopher);
+		start_thinking(philosopher);
+	}
+	return (NULL);
+}
+
+void start_philosopher_threads(t_philo *philosophers)
+{
+	int i;
+
+	i = 0;
+	while (i < philosophers->num_philosophers)
+	{
+		philosophers[i].start_time = ft_get_time();
+		pthread_create(&philosophers[i].philo_thread, NULL, philo_lifecycle, &philosophers[i] );
+		// pthread_detach(philosophers[i].philo_thread);
+		i++;
+	}
+}
+
+
+
+================================================
+FILE: philosopher.h
+================================================
+#ifndef PHILOSOPHER_H
+# define PHILOSOPHER_H
+
+# include <stdio.h>
+# include <stdlib.h>
+# include <string.h>
+# include <pthread.h>
+# include <unistd.h>
+# include <sys/time.h>
+# include <stdbool.h>
+
+# define RESET			"\033[0m"
+# define BLACK			"\033[30m"
+# define RED			"\033[31m"
+# define GREEN			"\033[32m"
+# define YELLOW			"\033[33m"
+# define BLUE			"\033[34m"
+# define MAGENTA		"\033[35m"
+# define CYAN			"\033[36m"
+# define WHITE			"\033[37m"
+
+typedef struct s_philo
+{
+	int				id;
+	int 			*meals_eaten;
+	int				time_to_die;
+	int				time_to_eat;
+	int				time_to_sleep;
+	int				num_must_eat;
+	long long		*last_meal_time;
+	int				num_forks;
+	int				num_philosophers;
+	pthread_t		philo_thread;
+	pthread_mutex_t	*fork_mutex;
+	pthread_mutex_t	*protection_mutex;
+	long long		start_time;
+	int				*dead;
+    pthread_mutex_t *dead_lock;
+}	t_philo;
+
+void			get_fork(t_philo *philosopher);
+void			start_eating(t_philo *philosopher);
+void			release_forks(t_philo *philosopher);
+void			start_sleeping(t_philo *philosopher);
+void			start_thinking(t_philo *philosopher);
+void			*philo_lifecycle(void *philosopher);
+void			start_philosopher_threads(t_philo *philosophers);
+pthread_mutex_t	*initialize_forks(int num_philosophers);
+long long		*initialize_last_meal_time(int num_philosophers);
+void			initialize_philos_data(t_philo *philosophers_initialized,
+					t_philo *philo, pthread_mutex_t *num_forks,
+					long long *last_meal_time);
+t_philo			*initialize_philosophers(t_philo *philo_info);
+t_philo			*initialize_simulation(int argc, char **argv);
+t_philo			*setup_health_monitor(t_philo *philosopher);
+void			*check_philosopher_health(void *philosopher);
+void			link_philosophers_to_monitor(t_philo *philosophers,
+					t_philo *monitor);
+bool			parse_arguments(int argc, char **argv, t_philo *philo_info);
+bool			validate_num_philosophers(const char *arg);
+bool			validate_time_argument(const char *arg);
+bool			validate_num_must_eat(const char *arg);
+void			ft_putnbr_fd(int n, int fd);
+void			print_status(t_philo *philo, char *action);
+void			rest_in_peace(int id, long long time);
+void			ft_error_parse_msg(void);
+void			ft_putstr_fd(char *s, int fd);
+int				ft_atoi(const char *str);
+long long		ft_get_time(void);
+void			ft_sleep(long long time);
+size_t			ft_strlen(char *str);
+bool			ft_is_numeric(const char *str);
+int				ft_isdigit(int c);
+void			clean_garbage(t_philo *philosophers, t_philo *health_monitor);
+
+#endif
+
+
+
+================================================
+FILE: print_status.c
+================================================
+#include "philosopher.h"
+
+void	print_status(t_philo *philo, char *action)
+{
+	char *color[] = {
+    "\033[1;31m", // Red
+    "\033[1;32m", // Green
+    "\033[1;33m", // Yellow
+    "\033[1;34m", // Blue
+    "\033[1;35m", // Magenta
+    "\033[1;36m"  // Cyan
+	};
+	pthread_mutex_lock(philo->dead_lock);
+    if (*philo->dead == 1)
+    {
+        pthread_mutex_unlock(philo->dead_lock);
+        return; 
+    }
+	printf("%s %lld   %d    %s \n"RESET, color[philo->id % 6], ft_get_time() - philo->start_time, philo->id, action);
+	pthread_mutex_unlock(philo->dead_lock);
+}
+
+void rest_in_peace(int id, long long time)
+{
+	printf("%lld %d died\n", time, id);
+}
+
+
+
+================================================
+FILE: tester.sh
+================================================
+#!/bin/bash
+
+# ==============================================================================
+# ⚡️ AGGRESSIVE 42 PHILO TESTER ⚡️
+# ==============================================================================
+
+# --- CONFIGURATION ---
+PHILO_EXEC="./philo"
+VALGRIND="valgrind --leak-check=full --show-leak-kinds=all --track-origins=yes"
+
+# Colors
+RESET="\033[0m"
+BOLD="\033[1m"
+RED="\033[31m"
+GREEN="\033[32m"
+YELLOW="\033[33m"
+BLUE="\033[34m"
+CYAN="\033[36m"
+
+print_header() {
+    echo -e "\n${BLUE}========================================================${RESET}"
+    echo -e "${BOLD}$1${RESET}"
+    echo -e "${BLUE}========================================================${RESET}"
+}
+
+print_result() {
+    if [ "$1" == "OK" ]; then
+        echo -e "[ ${GREEN}OK${RESET} ] $2"
+    else
+        echo -e "[ ${RED}KO${RESET} ] $2"
+    fi
+}
+
+# ==============================================================================
+# 1. LOGIC SIMULATION TESTS
+# ==============================================================================
+print_header "LOGIC & SURVIVAL TESTS"
+
+run_test() {
+    NAME="$1"
+    ARGS="$2"
+    EXPECT_DEATH="$3"
+    DURATION="$4"
+    
+    # Start Philo
+    $PHILO_EXEC $ARGS > test_out.log &
+    PID=$!
+
+    # Visual Countdown
+    echo -n "   Testing \"$NAME\" ($DURATION s)... "
+    
+    # Active Polling Loop
+    ELAPSED=0
+    LIMIT=$((DURATION * 10)) # tenths of seconds
+    
+    while [ $ELAPSED -lt $LIMIT ]; do
+        if ! ps -p $PID > /dev/null; then
+            # Process died early
+            break
+        fi
+        sleep 0.1
+        ELAPSED=$((ELAPSED + 1))
+    done
+
+    # FORCE KILL if still running
+    if ps -p $PID > /dev/null; then
+        kill -9 $PID 2>/dev/null # <--- SIGKILL (Instant Death)
+        wait $PID 2>/dev/null
+    fi
+    
+    echo -e "Done."
+
+    # Analyze Output
+    DIED_COUNT=$(grep -c "died" test_out.log)
+
+    if [ "$EXPECT_DEATH" -eq 1 ]; then
+        if [ "$DIED_COUNT" -ge 1 ]; then
+            print_result "OK" "$NAME (Philosopher died correctly)"
+        else
+            print_result "KO" "$NAME (Should have died but didn't!)"
+        fi
+    else 
+        # Survival Test
+        if [ "$DIED_COUNT" -eq 0 ]; then
+             print_result "OK" "$NAME (Survived stability check)"
+        else
+             print_result "KO" "$NAME (Died early!)"
+             grep "died" test_out.log
+        fi
+    fi
+    rm -f test_out.log
+}
+
+# 1. Should Die (Fast)
+# 1 Philo waits 800ms then dies. Tester waits max 2s.
+run_test "1 Philosopher" "1 800 200 200" 1 2
+
+# 2. Should Survive (Infinite)
+# These MUST wait the full duration to prove they don't crash.
+# We use 2 seconds to be quick, but enough to catch instant segfaults.
+run_test "5 Philos (Infinite)" "5 800 200 200" 0 2
+run_test "4 Philos (Tight)" "4 410 200 200" 0 2
+
+# 3. Starvation (Fast)
+# 310ms die time < (200 eat + 100 sleep). Someone should die quickly.
+run_test "Starvation Test" "4 310 200 100" 1 2
+
+# ==============================================================================
+# 2. MEAL COUNT (OPTIONAL)
+# ==============================================================================
+print_header "OPTIONAL: MEAL COUNT"
+
+# Run with meal limit 7
+$PHILO_EXEC 5 800 200 200 7 > test_out.log &
+PID=$!
+
+echo -n "   Waiting for simulation to finish (Max 5s)... "
+ELAPSED=0
+while [ $ELAPSED -lt 50 ]; do
+    if ! ps -p $PID > /dev/null; then
+        break
+    fi
+    sleep 0.1
+    ELAPSED=$((ELAPSED + 1))
+done
+
+if ps -p $PID > /dev/null; then
+    kill -9 $PID
+    echo "Timed out."
+    print_result "KO" "Simulation failed to stop automatically!"
+else
+    echo "Stopped."
+    # Check meal count (5 philos * 7 meals = 35 "is eating")
+    EAT_COUNT=$(grep -c "is eating" test_out.log)
+    if [ "$EAT_COUNT" -ge 35 ]; then
+        print_result "OK" "Stopped correctly ($EAT_COUNT meals)."
+    else
+        print_result "KO" "Stopped too early ($EAT_COUNT meals)."
+    fi
+fi
+rm -f test_out.log
+
+# ==============================================================================
+# 3. VALGRIND LEAKS
+# ==============================================================================
+# ==============================================================================
+# 3. VALGRIND LEAKS (PRETTIFIED)
+# ==============================================================================
+print_header "MEMORY LEAKS (Valgrind)"
+
+if command -v valgrind &> /dev/null; then
+    echo -n "   Running Valgrind..."
+    
+    # Run with --leak-check=full and save to log
+    $VALGRIND $PHILO_EXEC 5 800 200 200 2 > valgrind_out.log 2>&1
+    
+    # Check for errors
+    if grep -q "ERROR SUMMARY: 0 errors" valgrind_out.log; then
+        echo " Done."
+        print_result "OK" "No Leaks found."
+        rm -f valgrind_out.log
+    else
+        echo " Done."
+        print_result "KO" "Leaks Found!"
+        
+        echo -e "\n${BOLD}   🔍 DETAILED LEAK ANALYSIS:${RESET}"
+        
+        # 1. Extract and format the Summary Data
+        # We use sed to strip the Valgrind prefix "==123==" and labels
+        DL=$(grep "definitely lost:" valgrind_out.log | sed -E 's/.*definitely lost: //')
+        IL=$(grep "indirectly lost:" valgrind_out.log | sed -E 's/.*indirectly lost: //')
+        PL=$(grep "possibly lost:" valgrind_out.log   | sed -E 's/.*possibly lost: //')
+        SR=$(grep "still reachable:" valgrind_out.log | sed -E 's/.*still reachable: //')
+        
+        echo -e "   ${RED}● Definitely Lost:${RESET} $DL"
+        echo -e "   ${YELLOW}● Indirectly Lost:${RESET} $IL"
+        echo -e "   ${CYAN}● Possibly Lost:${RESET}   $PL"
+        echo -e "   ${RESET}● Still Reachable:${RESET} $SR"
+        
+        # 2. "The Blame Game" - Find the exact lines in YOUR code
+        echo -e "\n${BOLD}   📍 SUSPECTED CULPRITS (Source locations):${RESET}"
+        
+        # This grep looks for lines containing .c or .h followed by a line number (e.g., main.c:42)
+        # It ignores standard library functions to focus on YOUR code.
+        CULPRITS=$(grep -E "[a-zA-Z0-9_]+\.(c|h):[0-9]+" valgrind_out.log | awk '{print $NF}' | sort | uniq | head -n 5)
+        
+        if [ -z "$CULPRITS" ]; then
+            echo -e "      (No specific line numbers found. Make sure you compiled with ${BOLD}-g${RESET})"
+        else
+            for loc in $CULPRITS; do
+                # Clean up parentheses (main.c:10) -> main.c:10
+                CLEAN_LOC=$(echo $loc | tr -d '()')
+                echo -e "      👉 ${BOLD}$CLEAN_LOC${RESET}"
+            done
+        fi
+        
+        echo -e "\n   ${YELLOW}Full report saved to: ./valgrind_out.log${RESET}"
+        # We DO NOT remove the log file so you can inspect it
+    fi
+else
+    echo "Valgrind not installed."
+fi
+
+echo -e "\n${GREEN}Done.${RESET}"echo -e "\n${GREEN}Done.${RESET}"
+
+
+
+================================================
+FILE: utils.c
+================================================
+#include "philosopher.h"
+#include <pthread.h>
+#include <sys/time.h>
+
+int ft_isdigit(int c)
+{
+	if (c >= 48 && c <= 57)
+		return (1);
+	return (0);
+}
+
+long long ft_get_time(void)
+{
+	struct timeval time;	
+
+	gettimeofday(&time, NULL);
+	return ((time.tv_sec * 1000) + (time.tv_usec / 1000));
+}
+
+void	ft_sleep(long long time)
+{
+	long long start_time;
+	
+	start_time = ft_get_time();
+	while(ft_get_time() - start_time < time)
+		usleep(100);
+}
+
+void	clean_garbage(t_philo *philosophers, t_philo *health_monitor)
+{
+	int i;
+
+	i = 0;
+	// ft_sleep(philosophers->time_to_die + philosophers->time_to_eat + philosophers->time_to_sleep + 100);
+	while (i < philosophers->num_philosophers)
+	{
+		pthread_mutex_destroy(&philosophers[i].fork_mutex[i]);
+		// pthread_mutex_destroy(philosophers[i].protection_mutex);
+		i++;
+	}
+	pthread_mutex_destroy(health_monitor->protection_mutex);
+	pthread_mutex_destroy(philosophers[0].dead_lock);
+	free(philosophers[0].dead_lock);
+	free(philosophers[0].dead);
+	free(philosophers->fork_mutex);
+	free(philosophers->meals_eaten);
+	free(philosophers->last_meal_time);
+	free(philosophers->protection_mutex);
+	free(philosophers);
+    free(health_monitor);
+	philosophers = NULL;
+}
+
+
+
+================================================
+FILE: validate_args.c
+================================================
+#include "philosopher.h"
+
+bool	is_numeric(const char *str)
+{
+	while (*str)
+	{
+		if (!ft_isdigit(*str))
+			return (false);
+		str++;
+	}
+	return (true);
+}
+
+bool	validate_num_philosophers(const char *arg)
+{
+	if (!is_numeric(arg) || ft_atoi(arg) <= 0)
+	{
+		printf(RED"Error: Invalid number of philosophers\n"RESET);
+		return (false);
+	}
+	return (true);
+}
+
+bool	validate_time_argument(const char *arg)
+{
+	if (!is_numeric(arg) || ft_atoi(arg) <= 0)
+	{
+		printf(RED"Error: Invalid time argument\n"RESET);
+		return (false);
+	}
+	return (true);
+}
+
+bool	validate_num_must_eat(const char *arg)
+{
+	if (!is_numeric(arg) || ft_atoi(arg) <= 0)
+	{
+		printf(RED"Error: Invalid number of times to eat argument\n"RESET);
+		return (false);
+	}
+	return (true);
+}
+
+
